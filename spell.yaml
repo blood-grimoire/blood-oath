@@ -1,0 +1,35 @@
+name: blood-oath
+version: 0.1.0
+status: cast
+purpose: Bind an approval to an exact transaction digest — SHA-512Half in the transaction ID form over the exact blob bytes, then an oath hash over the digest and the approver name — and verify that a presented oath still binds.
+stance: jailed
+capabilities:
+  - std.sys.Stdio
+declared_vs_enforced:
+  declared: std.sys.Stdio only, plus the command line argument read
+  enforced: the Blood compiler's capability jail — no Fs, Env, or Net service is declared or provided, so the binary cannot read files, read the environment beyond its arguments, or open a socket; the spell holds no key material and contains no signing code path; the oath is a digest binding, not a signature, and proves which bytes were approved, never who approved them
+prohibited:
+  - network
+  - filesystem
+  - environment
+  - signing
+  - transaction_submission
+  - authentication (the oath binds bytes to a name; it does not authenticate the approver — that belongs to the independent signing boundary)
+deterministic: true
+inputs:
+  argv: bind <approver> <blob-hex>, or verify <approver> <blob-hex> <oath-hex>; the approver is a bare token of letters, digits, dash, underscore; the blob is hex text of any length, including empty, and need not decode as a transaction
+outputs:
+  stdout: one line — an OATH line with the approver, the digest, and the oath (bind), or an OATH verdict line, bound or broken (verify), or an OATH_ERROR line naming the refusal
+  exit_code: 0 on a bind or a bound verdict, 1 on a broken verdict, 2 on a shape, hex, or usage error
+limits:
+  input_bytes: unbounded by the spell; the whole blob is held in memory
+  execution_ms: unbounded by the spell
+verification:
+  unit_tests: { required: true, result: "pass, 6 of 6" }
+  negative_tests: { required: true, result: "pass, every byte position of a 176-byte signed Payment blob flipped in turn (176 cases) and the oath broke every time; wrong approver, one changed oath digit, and a truncated blob all earn broken; approver with a space or a quote earns approver_shape; malformed and short oaths earn oath_shape; bad and odd blob hex earn bad_hex; unknown mode and wrong arity earn usage" }
+  property_tests: { required: true, result: "pass, the Blood digest and oath agree with an independent Python implementation (hashlib) on all 16 Level 1 checks over 8 corpus blobs, and the Python digest matches the xrpl-py 5.2.0 transaction ID on each signed blob" }
+  independent_implementation: { required: true, result: "pass, oath.py agrees byte for byte on the bind line and on the verify verdict over the corpus: Payments in XRP and in an IOU amount, a TrustSet, an OfferCreate, and byte strings that are not transactions" }
+  independent_review: { required: true, result: pending }
+communion:
+  speaks_to: []
+  gates_passed: none — the COM battery stands 0/12

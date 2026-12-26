@@ -1,0 +1,277 @@
+namespace blood_oath
+
+// Blood Oath — a digest binding written in Blood, of the
+// blood-grimoire house. A Ledger-writing spell: it binds an
+// approval to an exact transaction digest, so a yes names one
+// transaction and no other.
+//
+// The oath is a digest binding. The oath is not a signature.
+// The oath proves which bytes were approved. The oath does not
+// prove who approved them. Authentication of the approver
+// belongs to the independent signing boundary, and this spell
+// holds no part of it. The spell never signs. The spell never
+// submits. The spell holds no keys.
+//
+// Stdio-only by construction: main declares no Fs, Env or Net
+// service beyond the argument read, so the compiled tool cannot
+// read files, read the environment, or phone home. The spell
+// takes its whole input from the command line and prints one
+// line to standard output. No network. No files.
+//
+// The binding is over exact bytes. The blob does not need to
+// decode as a transaction. Any byte string binds. Structural
+// judgement of a transaction belongs to Ward and to Covenant,
+// not to this spell. This spell answers one question only: does
+// this oath bind this approver to these exact bytes.
+//
+// Protocol (command line):
+//   blood_oath bind <approver> <blob-hex>
+//     -> "OATH approver=<approver> digest=<64 hex> oath=<64 hex>"
+//        exit 0
+//   blood_oath verify <approver> <blob-hex> <oath-hex>
+//     -> "OATH verdict=bound"    exit 0
+//     -> "OATH verdict=broken"   exit 1
+//
+// The digest is the transaction ID form: SHA-512Half of the
+// prefix 0x54584E00 followed by the blob bytes. The digest comes
+// from the shared package: xrpl.tx_id in blood-xrpl. This spell
+// holds no copy of that code. The oath value is this spell's own
+// algorithm: SHA-512Half of the byte string "OATH" followed by
+// the 32 digest bytes followed by the approver bytes in UTF-8.
+//
+// Errors (each prints one line and exits 2):
+//   OATH_ERROR approver_shape   the approver is not a bare token
+//   OATH_ERROR bad_hex          the blob is not decodable as hex
+//   OATH_ERROR oath_shape       the oath is not 64 hex characters
+//   OATH_ERROR usage            an unknown mode or a wrong arity
+//
+// An approver is a bare identifier token: letters, digits, dash,
+// underscore. One byte changed anywhere in the blob breaks the
+// oath. A different approver breaks the oath.
+
+// ---------------------------------------------------------------------
+// Shape checks.
+// ---------------------------------------------------------------------
+
+/// True when the approver is a bare identifier token: one or more
+/// of letters, digits, dash, underscore. Nothing else passes.
+pub fn approver_ok(s: str) -> bool {
+    if s.len() == 0 { return false }
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        let ok: bool = (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 45u8 || c == 95u8
+        if !ok { return false }
+        i = i + 1
+    }
+    true
+}
+
+/// True when one byte is a hex digit, in either case.
+priv fn is_hex_digit(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 97u8 && c <= 102u8) || (c >= 65u8 && c <= 70u8)
+}
+
+/// True when the text reads as hex: an even length and hex digits
+/// only. The empty string passes. The empty byte string is a
+/// lawful blob here.
+pub fn hex_ok(s: str) -> bool {
+    if s.len() % 2 != 0 { return false }
+    let i: u64 = 0
+    while i < s.len() {
+        if !is_hex_digit(s.byte(i)) { return false }
+        i = i + 1
+    }
+    true
+}
+
+/// True when the oath text has the oath shape: exactly 64 hex
+/// characters.
+pub fn oath_ok(s: str) -> bool {
+    s.len() == 64 && hex_ok(s)
+}
+
+// ---------------------------------------------------------------------
+// Hex.
+// ---------------------------------------------------------------------
+
+/// The value of one hex digit. The caller checks the shape first.
+priv fn nibble(c: u8) -> u8 {
+    if c >= 97u8 { c - 87u8 } else if c >= 65u8 { c - 55u8 } else { c - 48u8 }
+}
+
+/// Decodes hex text to bytes. The caller checks the shape first.
+pub fn unhex(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        out.push(nibble(s.byte(i)) * 16u8 + nibble(s.byte(i + 1)))
+        i = i + 2
+    }
+    out
+}
+
+/// Folds hex text to lower case, so an oath written in upper
+/// case still compares equal to the computed lower case form.
+priv fn hex_lower(s: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        out.push(if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c })
+        i = i + 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// ---------------------------------------------------------------------
+// The binding.
+// ---------------------------------------------------------------------
+
+/// The transaction digest of a blob: the transaction ID form,
+/// from the shared package. SHA-512Half of 0x54584E00 followed
+/// by the blob bytes.
+pub fn digest_of(blob: Vec<u8>) -> [u8; 32] {
+    xrpl.tx_id(blob)
+}
+
+/// The oath over an approver and a blob: SHA-512Half of the byte
+/// string "OATH" followed by the digest bytes followed by the
+/// approver bytes.
+pub fn oath_of(approver: str, blob: Vec<u8>) -> [u8; 32] {
+    let digest: [u8; 32] = xrpl.tx_id(blob)
+    let data: Vec<u8> = []
+    data.push(0x4fu8)
+    data.push(0x41u8)
+    data.push(0x54u8)
+    data.push(0x48u8)
+    let i: u64 = 0
+    while i < 32 {
+        data.push(digest[i])
+        i = i + 1
+    }
+    let j: u64 = 0
+    while j < approver.len() {
+        data.push(approver.byte(j))
+        j = j + 1
+    }
+    let full: [u8; 64] = std.crypto.sha512(data)
+    let out: [u8; 32] = [0u8; 32]
+    let k: u64 = 0
+    while k < 32 {
+        out[k] = full[k]
+        k = k + 1
+    }
+    out
+}
+
+// ---------------------------------------------------------------------
+// The run.
+// ---------------------------------------------------------------------
+
+/// Runs one command and returns the output line and the exit
+/// code. The checks run in a fixed order: the mode and the arity
+/// first, then the approver shape, then the blob hex, then the
+/// oath shape.
+pub fn run(args: Vec<str>) -> (str, u8) {
+    if args.len() == 3 && args[0] == "bind" {
+        let approver = args[1]
+        if !approver_ok(approver) {
+            return ("OATH_ERROR approver_shape\n", 2)
+        }
+        if !hex_ok(args[2]) {
+            return ("OATH_ERROR bad_hex\n", 2)
+        }
+        let blob = unhex(args[2])
+        let digest = std.enc.hex_str(digest_of(blob))
+        let oath = std.enc.hex_str(oath_of(approver, blob))
+        return ("OATH approver=$approver digest=$digest oath=$oath\n", 0)
+    }
+    if args.len() == 4 && args[0] == "verify" {
+        let approver = args[1]
+        if !approver_ok(approver) {
+            return ("OATH_ERROR approver_shape\n", 2)
+        }
+        if !hex_ok(args[2]) {
+            return ("OATH_ERROR bad_hex\n", 2)
+        }
+        if !oath_ok(args[3]) {
+            return ("OATH_ERROR oath_shape\n", 2)
+        }
+        let blob = unhex(args[2])
+        let oath = std.enc.hex_str(oath_of(approver, blob))
+        if oath == hex_lower(args[3]) {
+            return ("OATH verdict=bound\n", 0)
+        }
+        return ("OATH verdict=broken\n", 1)
+    }
+    ("OATH_ERROR usage\n", 2)
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let (out, code) = run(args)
+        std.sys.Stdio.write_out(out)?
+        code
+    }
+}
+
+test "bind prints the pinned digest and oath values" {
+    let (out, code) = run(["bind", "alice", "deadbeef"])
+    assert code == 0
+    assert out == "OATH approver=alice digest=56407208dfbaa51501ed16b19d217c556a66fa8b9d075c3c09b8ba42c5e352e6 oath=4f8e9fb47411f7dd93874881caaa63a411362b93da2529143eb3c9f0e33d4196\n"
+    let (out2, code2) = run(["bind", "mike-1", "1200002280000000"])
+    assert code2 == 0
+    assert out2 == "OATH approver=mike-1 digest=0c51f1f39d58c461731611827474f67fcf65895242b127b3d8d7b3b1b8c3d2fa oath=45d0139350440b769f86649b81dc103b4793d9acf84429db02d0d828cfdc9427\n"
+}
+
+test "the empty blob binds" {
+    let (out, code) = run(["bind", "alice", ""])
+    assert code == 0
+    assert out == "OATH approver=alice digest=ca528085f95335027a8d8555e685500c5b3e325aab22aa0bcb56605cdf97b1c8 oath=b979361eb3f2661f829cbf7cd13241426b37c7093d79cb4f819bc66a15b178f2\n"
+}
+
+test "verify binds the exact bytes and breaks on any change" {
+    let oath: str = "4f8e9fb47411f7dd93874881caaa63a411362b93da2529143eb3c9f0e33d4196"
+    let (out, code) = run(["verify", "alice", "deadbeef", oath.clone()])
+    assert code == 0 && out == "OATH verdict=bound\n"
+    let (out2, code2) = run(["verify", "alice", "deadbeee", oath.clone()])
+    assert code2 == 1 && out2 == "OATH verdict=broken\n"
+    let (out3, code3) = run(["verify", "bob", "deadbeef", oath])
+    assert code3 == 1 && out3 == "OATH verdict=broken\n"
+    let (out4, code4) = run(["verify", "alice", "deadbeef", "4f8e9fb47411f7dd93874881caaa63a411362b93da2529143eb3c9f0e33d4197"])
+    assert code4 == 1 && out4 == "OATH verdict=broken\n"
+}
+
+test "the approver shape holds" {
+    assert approver_ok("alice")
+    assert approver_ok("Mike-1_x")
+    assert !approver_ok("")
+    assert !approver_ok("al ice")
+    assert !approver_ok("al\"ice")
+    let (out, code) = run(["bind", "al ice", "00"])
+    assert code == 2 && out == "OATH_ERROR approver_shape\n"
+}
+
+test "bad hex and bad oath shapes name themselves" {
+    let (out, code) = run(["bind", "alice", "zz"])
+    assert code == 2 && out == "OATH_ERROR bad_hex\n"
+    let (out2, code2) = run(["bind", "alice", "0"])
+    assert code2 == 2 && out2 == "OATH_ERROR bad_hex\n"
+    let (out3, code3) = run(["verify", "alice", "00", "abcd"])
+    assert code3 == 2 && out3 == "OATH_ERROR oath_shape\n"
+    let (out4, code4) = run(["verify", "alice", "00", "zzzz9fb47411f7dd93874881caaa63a411362b93da2529143eb3c9f0e33d4196"])
+    assert code4 == 2 && out4 == "OATH_ERROR oath_shape\n"
+}
+
+test "usage errors name themselves" {
+    let (out, code) = run([])
+    assert code == 2 && out == "OATH_ERROR usage\n"
+    let (out2, code2) = run(["bless", "alice", "00"])
+    assert code2 == 2 && out2 == "OATH_ERROR usage\n"
+    let (out3, code3) = run(["bind", "alice"])
+    assert code3 == 2 && out3 == "OATH_ERROR usage\n"
+    let (out4, code4) = run(["verify", "alice", "00"])
+    assert code4 == 2 && out4 == "OATH_ERROR usage\n"
+}
