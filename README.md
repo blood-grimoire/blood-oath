@@ -41,7 +41,7 @@ Level 3 is qualification. It is not claimed.
 
 ## Receipts (2026-12-25)
 
-- `blood check` ok · `blood lint` 0 findings · `blood test` **6/6** for this spell (the shared workspace run stands 57/57)
+- `blood check` ok · `blood lint` 0 findings · `blood test` **6/6** for this spell. Scope note, reconciled in Batch C.1: the 57 count that an earlier draft of this chapter called a workspace total is the blood-xrpl package-root suite at Batch C close (45 prior tests plus 12 new). No workspace-total run of 57 exists. The package suite stands at 75/75 after Batch C.1.
 - Binary: `blood_oath`, 199,720 bytes, native ELF
 - Level 1 cross-check: **AGREE 16/16** — 8 corpus blobs, bind and verify each, digest and oath byte for byte; the Python digest matches the xrpl-py 5.2.0 transaction ID on every signed blob
 - Level 2 adversarial: **PASS 14/14** — byte flips **176/176 broken** (every position of a 176-byte signed Payment blob), plus the 13 named cases
